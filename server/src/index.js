@@ -91,6 +91,7 @@ async function start() {
   try {
     const { isMemory } = await connectDB();
     activeDbMode = isMemory ? 'in-memory' : 'mongodb';
+    await User.syncIndexes().catch(() => {});
 
     if (isMemory && (await User.countDocuments()) === 0) {
       await seedDemoData();

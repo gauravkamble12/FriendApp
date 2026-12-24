@@ -24,15 +24,41 @@ const userSchema = new mongoose.Schema(
     },
     email: {
       type: String,
-      required: [true, 'Email is required'],
+      required: [
+        function () {
+          return !this.phone && !this.googleId;
+        },
+        'Email is required',
+      ],
       unique: true,
+      sparse: true,
       lowercase: true,
       trim: true,
       match: [/^\S+@\S+\.\S+$/, 'Please enter a valid email address'],
     },
+    phone: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+    },
+    phoneVerified: {
+      type: Boolean,
+      default: false,
+    },
+    googleId: {
+      type: String,
+      unique: true,
+      sparse: true,
+    },
     password: {
       type: String,
-      required: [true, 'Password is required'],
+      required: [
+        function () {
+          return !this.phone && !this.googleId;
+        },
+        'Password is required',
+      ],
       minlength: 6,
       select: false,
     },
@@ -124,13 +150,14 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ name: 'text', username: 'text', bio: 'text' });
 
 userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+  if (!this.isModified('password') || !this.password) return next();
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);
   next();
 });
 
 userSchema.methods.comparePassword = async function (candidatePassword) {
+  if (!this.password) return false;
   return bcrypt.compare(candidatePassword, this.password);
 };
 
@@ -140,6 +167,8 @@ userSchema.methods.toSafeObject = function () {
     name: this.name,
     username: this.username,
     email: this.email,
+    phone: this.phone || '',
+    phoneVerified: Boolean(this.phoneVerified),
     avatar: this.avatar,
     coverImage: this.coverImage,
     bio: this.bio,

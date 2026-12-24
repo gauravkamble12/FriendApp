@@ -32,7 +32,11 @@ export function SocketProvider({ children }) {
       .then(({ data }) => setUnreadMessages(data.unreadCount || 0))
       .catch(() => {});
 
-    const newSocket = io(window.location.origin, {
+    const socketUrl =
+      (import.meta.env.VITE_SOCKET_URL || '').replace(/\/+$/, '') ||
+      window.location.origin;
+
+    const newSocket = io(socketUrl, {
       auth: { token },
       transports: ['websocket', 'polling'],
     });

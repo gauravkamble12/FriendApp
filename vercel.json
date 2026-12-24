@@ -4,6 +4,8 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "rewrites": [
+    { "source": "/api/:path*", "destination": "https://friendapp-lv4u.onrender.com/api/:path*" },
+    { "source": "/uploads/:path*", "destination": "https://friendapp-lv4u.onrender.com/uploads/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

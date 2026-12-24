@@ -1,5 +1,7 @@
+const crypto = require('crypto');
 const User = require('../models/User');
 const Session = require('../models/Session');
+const PhoneOtp = require('../models/PhoneOtp');
 const Post = require('../models/Post');
 const Comment = require('../models/Comment');
 const Notification = require('../models/Notification');
@@ -15,6 +17,59 @@ const {
   hashToken,
   getRefreshCookieOptions,
 } = require('../utils/tokens');
+
+function normalizePhone(raw) {
+  const cleaned = String(raw || '').trim().replace(/[\s()-]/g, '');
+  if (!/^\+?\d{10,15}$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+async function generateUniqueUsername(base) {
+  const sanitized = String(base || 'user')
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, '')
+    .slice(0, 20);
+  const root = sanitized.length >= 3 ? sanitized : `user_${sanitized || 'app'}`;
+  let candidate = root;
+  for (let i = 0; i < 6; i += 1) {
+    const exists = await User.exists({ username: candidate });
+    if (!exists) return candidate;
+    candidate = `${root.slice(0, 22)}_${crypto.randomInt(100, 9999)}`;
+  }
+  return `user_${Date.now().toString(36)}`;
+}
+
+async function sendSmsOtp(phone, otp) {
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const authToken = process.env.TWILIO_AUTH_TOKEN;
+  const from = process.env.TWILIO_PHONE_NUMBER;
+
+  if (!sid || !authToken || !from) {
+    console.log(`[FriendApp SMS Dev] OTP for ${phone}: ${otp}`);
+    return { delivered: false, devPreview: true };
+  }
+
+  const body = new URLSearchParams({
+    To: phone.startsWith('+') ? phone : `+${phone}`,
+    From: from,
+    Body: `Your FriendApp verification code is ${otp}. It expires in 10 minutes.`,
+  });
+
+  const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${sid}:${authToken}`).toString('base64')}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body,
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`SMS delivery failed: ${errText}`);
+  }
+  return { delivered: true, devPreview: false };
+}
 
 function getClientUrl() {
   return (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim();
@@ -130,9 +185,11 @@ async function login(req, res, next) {
       return res.status(400).json({ message: 'Please enter your email/username and password.' });
     }
 
-    const user = await User.findOne({
-      $or: [{ email: loginKey }, { username: loginKey }],
-    }).select('+password');
+    const phoneCandidate = normalizePhone(identifier || email);
+    const orFilters = [{ email: loginKey }, { username: loginKey }];
+    if (phoneCandidate) orFilters.push({ phone: phoneCandidate });
+
+    const user = await User.findOne({ $or: orFilters }).select('+password');
 
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ message: 'Invalid credentials.' });
@@ -451,10 +508,152 @@ async function deleteAccount(req, res, next) {
   }
 }
 
+async function googleAuth(req, res, next) {
+  try {
+    const { credential } = req.body;
+    if (!credential) {
+      return res.status(400).json({ message: 'Google credential token is required.' });
+    }
+
+    const resp = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+    );
+    if (!resp.ok) {
+      return res.status(401).json({ message: 'Invalid Google sign-in token.' });
+    }
+
+    const payload = await resp.json();
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID;
+    if (expectedClientId && payload.aud !== expectedClientId) {
+      return res.status(401).json({ message: 'Google token audience mismatch.' });
+    }
+    if (!payload.email || (payload.email_verified !== 'true' && payload.email_verified !== true)) {
+      return res.status(401).json({ message: 'Google account email is not verified.' });
+    }
+
+    const normalizedEmail = String(payload.email).trim().toLowerCase();
+    let user = await User.findOne({
+      $or: [{ googleId: payload.sub }, { email: normalizedEmail }],
+    });
+
+    if (user) {
+      if (!user.googleId) user.googleId = payload.sub;
+      if (!user.emailVerified) user.emailVerified = true;
+      if (!user.avatar && payload.picture) user.avatar = payload.picture;
+      user.lastSeen = new Date();
+      await user.save();
+    } else {
+      const username = await generateUniqueUsername(
+        payload.email.split('@')[0] || payload.name || 'friend'
+      );
+      user = await User.create({
+        name: String(payload.name || username).trim().slice(0, 60),
+        username,
+        email: normalizedEmail,
+        googleId: payload.sub,
+        avatar: payload.picture || '',
+        emailVerified: true,
+      });
+    }
+
+    const { token } = await createSessionAndTokens(user, req, res);
+    res.json({ token, user: user.toSafeObject() });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function sendPhoneOtp(req, res, next) {
+  try {
+    const phone = normalizePhone(req.body.phone);
+    if (!phone) {
+      return res.status(400).json({
+        message: 'Please enter a valid mobile number (10–15 digits, e.g. +919876543210).',
+      });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    await PhoneOtp.findOneAndUpdate(
+      { phone },
+      {
+        phone,
+        otpHash: hashToken(otp),
+        attempts: 0,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      },
+      { upsert: true, new: true }
+    );
+
+    const sms = await sendSmsOtp(phone, otp);
+    res.json({
+      message: sms.delivered
+        ? 'Verification code sent to your mobile number.'
+        : 'Verification code generated (SMS provider not configured).',
+      ...(sms.devPreview ? { devOtp: otp } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function verifyPhoneOtp(req, res, next) {
+  try {
+    const phone = normalizePhone(req.body.phone);
+    const otp = String(req.body.otp || '').trim();
+    const name = String(req.body.name || '').trim();
+
+    if (!phone || !/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ message: 'Valid mobile number and 6-digit OTP are required.' });
+    }
+
+    const record = await PhoneOtp.findOne({ phone });
+    if (!record || record.expiresAt <= new Date()) {
+      if (record) await record.deleteOne();
+      return res.status(401).json({ message: 'OTP expired or not found. Please request a new code.' });
+    }
+
+    if (record.attempts >= 5) {
+      await record.deleteOne();
+      return res.status(429).json({ message: 'Too many invalid attempts. Please request a new code.' });
+    }
+
+    if (hashToken(otp) !== record.otpHash) {
+      record.attempts += 1;
+      await record.save();
+      return res.status(401).json({ message: 'Invalid verification code.' });
+    }
+
+    await record.deleteOne();
+
+    let user = await User.findOne({ phone });
+    if (user) {
+      user.phoneVerified = true;
+      user.lastSeen = new Date();
+      await user.save();
+    } else {
+      const username = await generateUniqueUsername(`user_${phone.slice(-4)}`);
+      user = await User.create({
+        name: (name || `User ${phone.slice(-4)}`).slice(0, 60),
+        username,
+        phone,
+        phoneVerified: true,
+      });
+    }
+
+    const { token } = await createSessionAndTokens(user, req, res);
+    res.json({ token, user: user.toSafeObject() });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   checkUsername,
   register,
   login,
+  googleAuth,
+  sendPhoneOtp,
+  verifyPhoneOtp,
   refreshSession,
   logout,
   getMe,

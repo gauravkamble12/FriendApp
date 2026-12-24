@@ -63,6 +63,27 @@ export function AuthProvider({ children }) {
     return data.user;
   }, []);
 
+  const loginWithGoogle = useCallback(async (credential) => {
+    const { data } = await api.post('/auth/google', { credential });
+    localStorage.setItem('friendapp_token', data.token);
+    setToken(data.token);
+    setUser(data.user);
+    return data.user;
+  }, []);
+
+  const sendPhoneOtp = useCallback(async (phone) => {
+    const { data } = await api.post('/auth/phone/send-otp', { phone });
+    return data;
+  }, []);
+
+  const verifyPhoneOtp = useCallback(async ({ phone, otp, name }) => {
+    const { data } = await api.post('/auth/phone/verify-otp', { phone, otp, name });
+    localStorage.setItem('friendapp_token', data.token);
+    setToken(data.token);
+    setUser(data.user);
+    return data.user;
+  }, []);
+
   const register = useCallback(async (payload) => {
     const { data } = await api.post('/auth/register', payload);
     localStorage.setItem('friendapp_token', data.token);
@@ -90,6 +111,9 @@ export function AuthProvider({ children }) {
         devVerifyUrl,
         setDevVerifyUrl,
         login,
+        loginWithGoogle,
+        sendPhoneOtp,
+        verifyPhoneOtp,
         register,
         logout,
         clearAuth,

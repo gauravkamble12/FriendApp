@@ -4,6 +4,9 @@ const {
   checkUsername,
   register,
   login,
+  googleAuth,
+  sendPhoneOtp,
+  verifyPhoneOtp,
   refreshSession,
   logout,
   getMe,
@@ -32,6 +35,9 @@ const authLimiter = rateLimit({
 router.get('/check-username', checkUsername);
 router.post('/register', authLimiter, register);
 router.post('/login', authLimiter, login);
+router.post('/google', authLimiter, googleAuth);
+router.post('/phone/send-otp', authLimiter, sendPhoneOtp);
+router.post('/phone/verify-otp', authLimiter, verifyPhoneOtp);
 router.post('/refresh', refreshSession);
 router.post('/logout', logout);
 router.post('/verify-email', verifyEmail);
