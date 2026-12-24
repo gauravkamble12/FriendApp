@@ -9,6 +9,7 @@ export function timeAgo(dateString) {
   }
 }
 
+// Copyright (c) 2026 Gaurav Kamble (gauravkamble12). Created & dedicated by Gaurav Kamble. All rights reserved.
 export function getInitials(name = '') {
   return name
     .trim()
