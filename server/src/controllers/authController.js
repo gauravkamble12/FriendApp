@@ -40,11 +40,16 @@ async function generateUniqueUsername(base) {
 }
 
 async function sendSmsOtp(phone, otp) {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;
+  const apiKeySid = process.env.TWILIO_API_KEY_SID;
+  const apiKeySecret = process.env.TWILIO_API_KEY_SECRET;
   const from = process.env.TWILIO_PHONE_NUMBER;
 
-  if (!sid || !authToken || !from) {
+  const authUser = apiKeySid && apiKeySecret ? apiKeySid : accountSid;
+  const authPass = apiKeySid && apiKeySecret ? apiKeySecret : authToken;
+
+  if (!accountSid || !authUser || !authPass || !from) {
     console.log(`[FriendApp SMS Dev] OTP for ${phone}: ${otp}`);
     return { delivered: false, devPreview: true };
   }
@@ -55,10 +60,10 @@ async function sendSmsOtp(phone, otp) {
     Body: `Your FriendApp verification code is ${otp}. It expires in 10 minutes.`,
   });
 
-  const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+  const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
     method: 'POST',
     headers: {
-      Authorization: `Basic ${Buffer.from(`${sid}:${authToken}`).toString('base64')}`,
+      Authorization: `Basic ${Buffer.from(`${authUser}:${authPass}`).toString('base64')}`,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body,
